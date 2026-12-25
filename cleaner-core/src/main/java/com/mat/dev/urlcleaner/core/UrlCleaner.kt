@@ -2,9 +2,9 @@ package com.mat.dev.urlcleaner.core
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
-import android.util.Log
 
 /**
  * Data class representing the result of a URL cleaning operation.
@@ -23,11 +23,15 @@ data class CleanResult(
  * and provide routing information for specific platforms.
  *
  * It uses a JSON-based ruleset to identify global and platform-specific trackers.
+ * Rules may remove exact parameter names, parameter-name prefixes, or, for known
+ * content paths, every parameter except an explicit allowlist. The allowlist mode
+ * is important for platforms that rotate share-token parameter names.
  */
 object UrlCleaner {
 
     private const val TAG = "UrlCleaner"
     private val globalTrackers = mutableListOf<String>()
+    private val globalTrackerPrefixes = mutableListOf<String>()
     private val platformRules = mutableListOf<PlatformRule>()
 
     /**
@@ -37,7 +41,10 @@ object UrlCleaner {
         val name: String,
         val hosts: List<String>,
         val packages: List<String>,
-        val params: List<String>
+        val params: List<String>,
+        val paramPrefixes: List<String>,
+        val keepParams: List<String>,
+        val stripUnknownOnPaths: List<String>
     )
 
     /**
@@ -46,32 +53,45 @@ object UrlCleaner {
      *
      * @param context The application context to access assets.
      */
+    @Synchronized
     fun init(context: Context) {
         try {
             val jsonString = context.assets.open("rules.json").bufferedReader().use { it.readText() }
             val root = JSONObject(jsonString)
 
-            // Parse global trackers
-            val globals = root.optJSONArray("global_trackers")
             globalTrackers.clear()
-            globals?.let {
-                for (i in 0 until it.length()) {
-                    globalTrackers.add(it.getString(i).lowercase())
-                }
-            }
+            globalTrackers.addAll(
+                jsonArrayToList(root.optJSONArray("global_trackers"), lowercase = true)
+            )
 
-            // Parse platform-specific rules
-            val platforms = root.optJSONArray("platform_rules")
+            globalTrackerPrefixes.clear()
+            globalTrackerPrefixes.addAll(
+                jsonArrayToList(root.optJSONArray("global_tracker_prefixes"), lowercase = true)
+            )
+
             platformRules.clear()
-            platforms?.let {
-                for (i in 0 until it.length()) {
-                    val item = it.getJSONObject(i)
+            val platforms = root.optJSONArray("platform_rules")
+            if (platforms != null) {
+                for (i in 0 until platforms.length()) {
+                    val item = platforms.getJSONObject(i)
                     platformRules.add(
                         PlatformRule(
                             name = item.optString("name", "Unknown"),
-                            hosts = jsonArrayToList(item.optJSONArray("hosts")),
+                            hosts = jsonArrayToList(item.optJSONArray("hosts"), lowercase = true),
                             packages = jsonArrayToList(item.optJSONArray("packages")),
-                            params = jsonArrayToList(item.optJSONArray("params"))
+                            params = jsonArrayToList(item.optJSONArray("params"), lowercase = true),
+                            paramPrefixes = jsonArrayToList(
+                                item.optJSONArray("param_prefixes"),
+                                lowercase = true
+                            ),
+                            keepParams = jsonArrayToList(
+                                item.optJSONArray("keep_params"),
+                                lowercase = true
+                            ),
+                            stripUnknownOnPaths = jsonArrayToList(
+                                item.optJSONArray("strip_unknown_on_paths"),
+                                lowercase = true
+                            )
                         )
                     )
                 }
@@ -94,24 +114,46 @@ object UrlCleaner {
         return try {
             val uri = Uri.parse(url.trim())
             val host = uri.host?.lowercase() ?: return CleanResult(url)
+            val path = uri.path?.lowercase().orEmpty()
 
-            // Find a rule where any of the defined hosts match the current URL host
-            val matchedRule = platformRules.find { rule ->
-                rule.hosts.any { platformHost -> host.contains(platformHost) }
-            }
+            // Snapshot the rules so a concurrent init() cannot mutate them mid-clean.
+            val globalExact = synchronized(this) { globalTrackers.toList() }
+            val globalPrefixes = synchronized(this) { globalTrackerPrefixes.toList() }
+            val rules = synchronized(this) { platformRules.toList() }
 
-            // Combine global trackers with platform-specific ones
-            val specificTrash = matchedRule?.params ?: emptyList()
-            val allTrash = globalTrackers + specificTrash
+            // Match the exact host or a real subdomain, never a substring.
+            // Prefer the longest matching host so specific rules win over parent rules.
+            val matchedRule = rules.mapNotNull { rule ->
+                val longestMatch = rule.hosts
+                    .filter { platformHost -> host == platformHost || host.endsWith(".$platformHost") }
+                    .maxOfOrNull { it.length }
+                longestMatch?.let { rule to it }
+            }.maxByOrNull { it.second }?.first
 
-            // Rebuild the URL excluding unwanted parameters
+            val stripUnknown = matchedRule?.stripUnknownOnPaths?.any { prefix ->
+                path.startsWith(prefix)
+            } == true
+
             val builder = uri.buildUpon().clearQuery()
-            var hasParams = false
 
             for (param in uri.queryParameterNames) {
-                if (param.lowercase() !in allTrash) {
-                    builder.appendQueryParameter(param, uri.getQueryParameter(param))
-                    hasParams = true
+                val normalizedParam = param.lowercase()
+                val keep = if (stripUnknown) {
+                    normalizedParam in matchedRule.keepParams
+                } else {
+                    normalizedParam !in globalExact &&
+                        normalizedParam !in (matchedRule?.params ?: emptyList()) &&
+                        globalPrefixes.none { normalizedParam.startsWith(it) } &&
+                        (matchedRule?.paramPrefixes ?: emptyList()).none {
+                            normalizedParam.startsWith(it)
+                        }
+                }
+
+                if (keep) {
+                    // Preserve repeated parameters instead of keeping only the first value.
+                    for (value in uri.getQueryParameters(param)) {
+                        builder.appendQueryParameter(param, value)
+                    }
                 }
             }
 
@@ -128,11 +170,12 @@ object UrlCleaner {
     /**
      * Utility function to convert a JSONArray into a List of Strings.
      */
-    private fun jsonArrayToList(array: JSONArray?): List<String> {
+    private fun jsonArrayToList(array: JSONArray?, lowercase: Boolean = false): List<String> {
         val list = mutableListOf<String>()
         if (array == null) return list
         for (i in 0 until array.length()) {
-            list.add(array.getString(i))
+            val value = array.getString(i)
+            list.add(if (lowercase) value.lowercase() else value)
         }
         return list
     }

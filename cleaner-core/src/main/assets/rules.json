@@ -1,11 +1,56 @@
 {
-  "global_trackers": ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "fbclid", "gclid"],
+  "global_trackers": ["fbclid", "gclid"],
+  "global_tracker_prefixes": ["utm_"],
   "platform_rules": [
     {
       "name": "Instagram",
-      "hosts": ["instagram.com", "instagr.am", "threads.net"],
+      "hosts": ["instagram.com", "instagr.am"],
       "packages": ["com.instagram.android"],
-      "params": ["igsh", "igshid", "utm_source"]
+      "params": [
+        "igshid", "igsh", "igsi", "ig_rid", "stkn",
+        "avpt", "bqrl", "cnvx", "cplk", "dlrf", "dmpr", "evlk",
+        "exln", "fqnt", "gwpx", "hvrq", "jplx", "knvt", "lqvp",
+        "mdxt", "obrf", "psln", "rpxt", "srtk", "vrfl", "xtok"
+      ],
+      "keep_params": ["img_index"],
+      "strip_unknown_on_paths": ["/p/", "/reel/", "/reels/", "/tv/"]
+    },
+    {
+      "name": "Threads",
+      "hosts": ["threads.net", "threads.com"],
+      "packages": ["com.instagram.barcelona"],
+      "params": ["stkn", "xmt"],
+      "keep_params": [],
+      "strip_unknown_on_paths": ["/@"]
+    },
+    {
+      "name": "Facebook",
+      "hosts": [
+        "facebook.com", "m.facebook.com", "l.facebook.com",
+        "lm.facebook.com", "fb.com"
+      ],
+      "packages": ["com.facebook.katana"],
+      "params": [
+        "mibextid", "sfnsn", "sfns", "rdid", "share_url", "extid",
+        "ref", "refsrc", "hc_ref", "fref", "paipv", "eav",
+        "notif_id", "notif_t", "comment_tracking", "acontext",
+        "eid", "hc_location", "fb_action_ids", "fb_action_types",
+        "fb_source", "fb_ref", "xmt"
+      ],
+      "param_prefixes": ["fb_", "hc_", "_nc_", "__cft__", "__tn__", "__xts__"]
+    },
+    {
+      "name": "Messenger",
+      "hosts": ["messenger.com", "m.me"],
+      "packages": ["com.facebook.orca"],
+      "params": [
+        "mibextid", "sfnsn", "sfns", "rdid", "share_url", "extid",
+        "ref", "refsrc", "hc_ref", "fref", "paipv", "eav",
+        "notif_id", "notif_t", "comment_tracking", "acontext",
+        "eid", "hc_location", "fb_action_ids", "fb_action_types",
+        "fb_source", "fb_ref", "xmt"
+      ],
+      "param_prefixes": ["fb_", "hc_", "_nc_", "__cft__", "__tn__", "__xts__"]
     },
     {
       "name": "Spotify",
